@@ -1,0 +1,113 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  USER
+  ORGANIZER
+  ADMIN
+}
+
+enum EventStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+}
+
+model User {
+  id        String    @id @default(auto()) @map("_id") @db.ObjectId
+  name      String
+  email     String    @unique
+  password  String
+  role      UserRole  @default(USER)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  bookings  Booking[]
+  events    Event[]   @relation("OrganizerEvents")
+}
+
+model Event {
+  id          String       @id @default(auto()) @map("_id") @db.ObjectId
+  title       String
+  description String
+  category    String
+  date        DateTime
+  venue       String
+  city        String
+  status      EventStatus  @default(PENDING)
+  organizerId String       @db.ObjectId
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  organizer   User         @relation("OrganizerEvents", fields: [organizerId], references: [id])
+  ticketTypes TicketType[]
+  bookings    Booking[]
+
+  @@index([organizerId])
+  @@index([status, date])
+  @@index([city, date])
+}
+
+model TicketType {
+  id            String        @id @default(auto()) @map("_id") @db.ObjectId
+  name          String
+  /// Whole Pakistani Rupees (PKR); 1500 represents PKR 1,500.
+  price         Int
+  capacity      Int
+  reservedCount Int           @default(0)
+  eventId       String        @db.ObjectId
+  event         Event         @relation(fields: [eventId], references: [id])
+  bookingItems  BookingItem[]
+
+  @@index([eventId])
+}
+
+model Booking {
+  id           String        @id @default(auto()) @map("_id") @db.ObjectId
+  reference    String        @unique
+  userId       String        @db.ObjectId
+  eventId      String        @db.ObjectId
+  status       BookingStatus @default(PENDING)
+  /// Whole Pakistani Rupees (PKR); 1500 represents PKR 1,500.
+  total        Int
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  user         User          @relation(fields: [userId], references: [id])
+  event        Event         @relation(fields: [eventId], references: [id])
+  bookingItems BookingItem[]
+
+  @@index([userId])
+  @@index([eventId])
+  @@index([status])
+}
+
+model BookingItem {
+  id           String     @id @default(auto()) @map("_id") @db.ObjectId
+  bookingId    String     @db.ObjectId
+  ticketTypeId String     @db.ObjectId
+  quantity     Int
+  /// Historical ticket price in whole Pakistani Rupees (PKR).
+  unitPrice    Int
+  booking      Booking    @relation(fields: [bookingId], references: [id])
+  ticketType   TicketType @relation(fields: [ticketTypeId], references: [id])
+
+  @@unique([bookingId, ticketTypeId])
+  @@index([ticketTypeId])
+}

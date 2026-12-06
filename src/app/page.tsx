@@ -1,11 +1,17 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
+import { connection } from "next/server";
 import Link from "next/link";
 import CategoryCard from "@/components/CategoryCard";
 import EventCard, { toEventCardProps } from "@/components/EventCard";
 import HeroSection from "@/components/HeroSection";
 import SectionHeading from "@/components/SectionHeading";
-import { getAllEvents } from "@/data/events";
-import { getEvents } from "@/lib/event-discovery";
+import { EventStatus } from "@/generated/prisma/enums";
+import { prisma } from "@/lib/prisma";
+import {
+  publicEventSelect,
+  toEventViewModel,
+} from "@/lib/event-view-model";
 
 export const metadata: Metadata = {
   title: "Home",
@@ -21,17 +27,47 @@ const categories = [
   { icon: "↗", name: "Sports", description: "Feel every second" },
 ] as const;
 
-export default function Home() {
-  const events = getAllEvents();
-  const featuredEvents = getEvents(events, {
-    featured: true,
-    sortBy: "date-asc",
+async function HomeEvents() {
+  await connection();
+  const records = await prisma.event.findMany({
+    where: { status: EventStatus.APPROVED },
+    orderBy: { date: "asc" },
+    take: 3,
+    select: publicEventSelect,
   });
-  const homepageEvents = (
-    featuredEvents.length > 0
-      ? featuredEvents
-      : getEvents(events, { sortBy: "date-asc" })
-  ).slice(0, 3);
+  const events = records.map(toEventViewModel);
+
+  return events.length > 0 ? (
+    <div className="mt-10 grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+      {events.map((event) => (
+        <EventCard {...toEventCardProps(event)} key={event.id} />
+      ))}
+    </div>
+  ) : (
+    <p className="mt-10 rounded-3xl bg-lavender p-6 text-sm font-semibold text-secondary">
+      No upcoming events are available yet. Check back soon.
+    </p>
+  );
+}
+
+function HomeEventsFallback() {
+  return (
+    <div
+      aria-busy="true"
+      className="mt-10 grid gap-5 md:grid-cols-2 lg:grid-cols-3"
+      role="status"
+    >
+      {["home-event-1", "home-event-2", "home-event-3"].map((key) => (
+        <div
+          className="h-72 animate-pulse rounded-3xl border border-violet/10 bg-lavender"
+          key={key}
+        />
+      ))}
+    </div>
+  );
+}
+
+export default function Home() {
 
   return (
     <>
@@ -42,11 +78,7 @@ export default function Home() {
           <SectionHeading
             eyebrow="The city, on your calendar"
             heading={<>Plans made <span className="text-violet">brighter.</span></>}
-            description={
-              featuredEvents.length > 0
-                ? "Find something that fits your mood, your calendar and your city."
-                : "No events are featured just yet, so here are some upcoming experiences."
-            }
+            description="Find something that fits your mood, your calendar and your city."
             action={
               <Link
                 className="inline-flex items-center gap-2 rounded-full border border-violet/20 px-4 py-2.5 text-sm font-bold text-violet transition-colors hover:border-violet hover:bg-lavender"
@@ -57,14 +89,9 @@ export default function Home() {
             }
           />
 
-          <div className="mt-10 grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-            {homepageEvents.map((event) => (
-              <EventCard
-                {...toEventCardProps(event)}
-                key={event.id}
-              />
-            ))}
-          </div>
+          <Suspense fallback={<HomeEventsFallback />}>
+            <HomeEvents />
+          </Suspense>
         </div>
       </section>
 

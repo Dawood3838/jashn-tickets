@@ -49,8 +49,9 @@ export default function EventTicketSelector({
   const priceSummary =
     priceResult?.success === true ? priceResult.data : undefined;
   const isSoldOut =
-    event.availability.status === "sold-out" ||
-    event.availability.remaining <= 0;
+    event.ticketTypes.length > 0 &&
+    (event.availability.status === "sold-out" ||
+      event.availability.remaining <= 0);
   const hasAvailableTicketType = event.ticketTypes.some(
     (ticketType) => ticketType.remaining > 0,
   );

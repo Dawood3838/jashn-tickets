@@ -1,0 +1,16 @@
+digraph ERD {
+ graph [rankdir=LR, bgcolor="white", pad=0.25, nodesep=0.5, ranksep=0.8, label="JASHN TICKETS | Database relationships", labelloc=t, fontsize=20, fontname="Arial"];
+ node [shape=record, style=filled, fillcolor="#F4F0FF", color="#6B4CE6", fontname="Arial", fontsize=11, margin="0.13,0.09"];
+ edge [fontname="Arial", fontsize=10, color="#554D72", arrowhead=none];
+ User [label="{User|PK id\lemail (unique)\lname\lpassword (hash)\lrole\lcreatedAt / updatedAt\l}"];
+ Event [label="{Event|PK id\lFK organizerId\ltitle / description\lcategory / date\lvenue / city\lstatus\lcreatedAt / updatedAt\l}"];
+ TicketType [label="{TicketType|PK id\lFK eventId\lname / price\lcapacity\lreservedCount\l}"];
+ Booking [label="{Booking|PK id\lFK userId\lFK eventId\lreference (unique)\lstatus / total\lcreatedAt / updatedAt\l}"];
+ BookingItem [label="{BookingItem|PK id\lFK bookingId\lFK ticketTypeId\lquantity\lunitPrice\lunique (bookingId, ticketTypeId)\l}"];
+ User -> Event [taillabel="1",headlabel="0..*",label="organizes"];
+ User -> Booking [taillabel="1",headlabel="0..*",label="places"];
+ Event -> TicketType [taillabel="1",headlabel="0..*",label="offers"];
+ Event -> Booking [taillabel="1",headlabel="0..*",label="receives"];
+ Booking -> BookingItem [taillabel="1",headlabel="1..*",label="contains"];
+ TicketType -> BookingItem [taillabel="1",headlabel="0..*",label="selected in"];
+}

@@ -7,22 +7,22 @@ import BookingSummary, {
   type BookingSummaryLine,
 } from "@/components/BookingSummary";
 import Button from "@/components/Button";
-import { bookingRepository } from "@/data/booking-repository";
-import { calculateBookingPrice, createBooking } from "@/lib/booking";
-import { saveBooking } from "@/lib/booking-management";
-import type { BookingCustomer, TicketSelection } from "@/types/booking";
+import { calculateBookingPrice } from "@/lib/booking";
+import type { TicketSelection } from "@/types/booking";
 import type { Event } from "@/types/event";
 
+interface BookingAccount {
+  name: string;
+  email: string;
+  role: string;
+}
+
 interface BookingFormProps {
+  account: BookingAccount | null;
   event: Event | null;
   initialSelections: readonly TicketSelection[];
   initialError?: string;
-}
-
-interface CustomerFieldErrors {
-  name: string;
-  email: string;
-  phone: string;
+  loginHref: string;
 }
 
 function formatPrice(currency: string, amount: number): string {
@@ -31,24 +31,34 @@ function formatPrice(currency: string, amount: number): string {
   }).format(amount)}`;
 }
 
-function emptyFieldErrors(): CustomerFieldErrors {
-  return { name: "", email: "", phone: "" };
+function readApiError(payload: unknown, status: number): string {
+  if (status === 401) {
+    return "Sign in to a USER account to create a booking.";
+  }
+  if (status === 403) {
+    return "Only USER accounts can create bookings.";
+  }
+  if (
+    typeof payload === "object" &&
+    payload !== null &&
+    "error" in payload &&
+    typeof payload.error === "string"
+  ) {
+    return payload.error;
+  }
+  return "We couldn't create the booking. Please try again.";
 }
 
 export default function BookingForm({
+  account,
   event,
   initialSelections,
   initialError = "",
+  loginHref,
 }: BookingFormProps) {
   const router = useRouter();
-  const [customer, setCustomer] = useState<BookingCustomer>({
-    name: "",
-    email: "",
-    phone: "",
-  });
-  const [fieldErrors, setFieldErrors] =
-    useState<CustomerFieldErrors>(emptyFieldErrors);
   const [formError, setFormError] = useState(initialError);
+  const [requiresSignIn, setRequiresSignIn] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
   const priceResult =
@@ -70,64 +80,69 @@ export default function BookingForm({
   const hasValidSelection =
     event !== null && priceSummary !== undefined && selectedTickets.length > 0;
 
-  function updateCustomer(field: keyof BookingCustomer, value: string) {
-    setCustomer((current) => ({ ...current, [field]: value }));
-    if (field === "name" || field === "email" || field === "phone") {
-      setFieldErrors((current) => ({ ...current, [field]: "" }));
-    }
-  }
-
   async function handleSubmit(submitEvent: FormEvent<HTMLFormElement>) {
     submitEvent.preventDefault();
     if (isSaving) {
       return;
     }
 
-    setFieldErrors(emptyFieldErrors());
     setFormError("");
+    setRequiresSignIn(false);
 
     if (!event || !hasValidSelection) {
       setFormError("Return to the event page and choose valid tickets first.");
       return;
     }
 
-    const creationResult = createBooking(event, customer, initialSelections);
-    if (!creationResult.success) {
-      const nextFieldErrors = emptyFieldErrors();
-      const otherMessages: string[] = [];
-
-      creationResult.errors.forEach((error) => {
-        if (error.field === "customer.name") {
-          nextFieldErrors.name = error.message;
-        } else if (error.field === "customer.email") {
-          nextFieldErrors.email = error.message;
-        } else if (error.field === "customer.phone") {
-          nextFieldErrors.phone = error.message;
-        } else {
-          otherMessages.push(error.message);
-        }
-      });
-
-      setFieldErrors(nextFieldErrors);
-      setFormError(otherMessages.join(" "));
-      return;
-    }
-
     setIsSaving(true);
-    const saveResult = await saveBooking(
-      bookingRepository,
-      creationResult.data,
-    );
-    setIsSaving(false);
+    try {
+      const response = await fetch("/api/bookings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          eventId: event.id,
+          items: initialSelections.map(({ ticketTypeId, quantity }) => ({
+            ticketTypeId,
+            quantity,
+          })),
+        }),
+      });
+      const payload: unknown = await response.json().catch(() => null);
 
-    if (!saveResult.success) {
-      setFormError(saveResult.error.message);
-      return;
+      if (!response.ok) {
+        setRequiresSignIn(response.status === 401);
+        setFormError(readApiError(payload, response.status));
+        return;
+      }
+
+      const booking =
+        typeof payload === "object" &&
+        payload !== null &&
+        "data" in payload &&
+        typeof payload.data === "object" &&
+        payload.data !== null
+          ? payload.data
+          : null;
+      if (
+        !booking ||
+        !("id" in booking) ||
+        typeof booking.id !== "string" ||
+        !/^[0-9a-f]{24}$/i.test(booking.id)
+      ) {
+        setFormError(
+          "The booking could not be opened. Check your bookings or contact support.",
+        );
+        return;
+      }
+
+      router.push(
+        `/confirmation?bookingId=${encodeURIComponent(booking.id)}`,
+      );
+    } catch {
+      setFormError("We couldn't reach the booking service. Please try again.");
+    } finally {
+      setIsSaving(false);
     }
-
-    router.push(
-      `/confirmation?reference=${encodeURIComponent(saveResult.data.reference)}`,
-    );
   }
 
   return (
@@ -147,7 +162,7 @@ export default function BookingForm({
             Your information
           </h2>
           <p className="mt-2 text-sm text-secondary">
-            Tell us who is joining the experience.
+            This booking will be saved to your account.
           </p>
 
           <form
@@ -155,96 +170,56 @@ export default function BookingForm({
             noValidate
             onSubmit={handleSubmit}
           >
-            <label className="grid gap-2 text-sm font-bold text-charcoal">
-              Full name
-              <input
-                aria-describedby={
-                  fieldErrors.name ? "customer-name-error" : undefined
-                }
-                aria-invalid={Boolean(fieldErrors.name)}
-                autoComplete="name"
-                className="min-h-12 rounded-2xl border border-border bg-white px-4 text-sm font-normal outline-none transition-colors placeholder:text-secondary/60 focus-visible:border-violet focus-visible:ring-2 focus-visible:ring-violet/30"
-                name="name"
-                onChange={(change) =>
-                  updateCustomer("name", change.currentTarget.value)
-                }
-                placeholder="Your full name"
-                required
-                type="text"
-                value={customer.name}
-              />
-              {fieldErrors.name ? (
-                <span
-                  className="text-xs font-semibold text-red-700"
-                  id="customer-name-error"
-                >
-                  {fieldErrors.name}
-                </span>
+            <div className="grid gap-2 rounded-2xl bg-lavender p-4 text-sm sm:col-span-2 sm:grid-cols-2">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-[0.08em] text-secondary">
+                  Booking account
+                </p>
+                <p className="mt-1 font-bold text-charcoal">
+                  {account?.name || "Sign in required"}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs font-bold uppercase tracking-[0.08em] text-secondary">
+                  Email address
+                </p>
+                <p className="mt-1 break-all font-semibold text-charcoal">
+                  {account?.email || "Sign in to continue"}
+                </p>
+              </div>
+              {account && account.role !== "USER" ? (
+                <p className="font-semibold text-red-800 sm:col-span-2">
+                  Only USER accounts can create bookings.
+                </p>
               ) : null}
-            </label>
-
-            <label className="grid gap-2 text-sm font-bold text-charcoal">
-              Email address
-              <input
-                aria-describedby={
-                  fieldErrors.email ? "customer-email-error" : undefined
-                }
-                aria-invalid={Boolean(fieldErrors.email)}
-                autoComplete="email"
-                className="min-h-12 rounded-2xl border border-border bg-white px-4 text-sm font-normal outline-none transition-colors placeholder:text-secondary/60 focus-visible:border-violet focus-visible:ring-2 focus-visible:ring-violet/30"
-                name="email"
-                onChange={(change) =>
-                  updateCustomer("email", change.currentTarget.value)
-                }
-                placeholder="you@example.com"
-                required
-                type="email"
-                value={customer.email}
-              />
-              {fieldErrors.email ? (
-                <span
-                  className="text-xs font-semibold text-red-700"
-                  id="customer-email-error"
-                >
-                  {fieldErrors.email}
-                </span>
+              {!account ? (
+                <p className="font-semibold text-charcoal sm:col-span-2">
+                  <Link
+                    className="font-extrabold text-violet hover:underline"
+                    href={loginHref}
+                  >
+                    Sign in to your account
+                  </Link>{" "}
+                  before booking. You can still submit to receive a sign-in
+                  prompt.
+                </p>
               ) : null}
-            </label>
-
-            <label className="grid gap-2 text-sm font-bold text-charcoal sm:max-w-[14rem]">
-              Phone number{" "}
-              <span className="font-normal text-secondary">(optional)</span>
-              <input
-                aria-describedby={
-                  fieldErrors.phone ? "customer-phone-error" : undefined
-                }
-                aria-invalid={Boolean(fieldErrors.phone)}
-                autoComplete="tel"
-                className="min-h-12 rounded-2xl border border-border bg-white px-4 text-sm font-normal outline-none transition-colors placeholder:text-secondary/60 focus-visible:border-violet focus-visible:ring-2 focus-visible:ring-violet/30"
-                name="phone"
-                onChange={(change) =>
-                  updateCustomer("phone", change.currentTarget.value)
-                }
-                placeholder="+92 300 1234567"
-                type="tel"
-                value={customer.phone ?? ""}
-              />
-              {fieldErrors.phone ? (
-                <span
-                  className="text-xs font-semibold text-red-700"
-                  id="customer-phone-error"
-                >
-                  {fieldErrors.phone}
-                </span>
-              ) : null}
-            </label>
+            </div>
 
             {formError ? (
               <p
                 className="rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-800 sm:col-span-2"
                 role="alert"
               >
-                {formError}
+                {formError}{" "}
+                {requiresSignIn ? (
+                  <Link
+                    className="font-extrabold underline"
+                    href={loginHref}
+                  >
+                    Sign in
+                  </Link>
+                ) : null}
               </p>
             ) : null}
             {!hasValidSelection ? (
@@ -269,7 +244,8 @@ export default function BookingForm({
                 {isSaving ? "Saving booking…" : "Create booking"}
               </Button>
               <p className="mt-3 text-xs leading-5 text-secondary">
-                No payment is taken and ticket inventory is not reserved.
+                No payment is taken; creating a booking reserves the selected
+                tickets.
               </p>
             </div>
           </form>

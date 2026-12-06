@@ -14,11 +14,11 @@ const faqs = [
   },
   {
     question: "How do tickets and booking work?",
-    answer: "Choose ticket quantities on an event page, continue to booking, and enter attendee details to create a pending booking. It is held in memory for the current browser session; no payment is taken and tickets are not reserved.",
+    answer: "Choose ticket quantities on an approved event, sign in as a user, and create a booking. The booking and reserved quantities are stored in the database. No payment is taken.",
   },
   {
     question: "Is this a real ticketing service?",
-    answer: "Jashn Tickets is a university project. Payment, live inventory, ticket reservation and ticket issuance are not available; bookings are pending in-memory records.",
+    answer: "Jashn Tickets is a university project with database-backed bookings and ticket reservations. It does not process real payments or issue commercial tickets.",
   },
   {
     question: "Which cities are covered?",

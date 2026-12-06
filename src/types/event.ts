@@ -1,12 +1,6 @@
-export type EventCategory =
-  | "Concerts"
-  | "Conferences"
-  | "Workshops"
-  | "Exhibitions"
-  | "Festivals"
-  | "Sports";
+export type EventCategory = string;
 
-export type EventCity = "Islamabad" | "Rawalpindi";
+export type EventCity = string;
 
 export type EventAvailabilityStatus =
   | "available"

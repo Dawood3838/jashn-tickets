@@ -294,18 +294,24 @@ export default function EventDiscovery({
               ✦
             </span>
             <h3 className="mt-6 text-2xl font-extrabold tracking-[-0.04em] text-charcoal">
-              No events match those filters.
+              {events.length === 0
+                ? "No approved events are available yet."
+                : "No events match those filters."}
             </h3>
             <p className="mx-auto mt-3 max-w-md text-sm leading-6 text-secondary">
-              Try a different search or clear your filters to see all upcoming events.
+              {events.length === 0
+                ? "Check back soon for upcoming experiences."
+                : "Try a different search or clear your filters to see all upcoming events."}
             </p>
-            <button
-              className="mt-6 inline-flex min-h-11 items-center justify-center rounded-full bg-violet px-5 text-sm font-extrabold text-white transition-colors hover:bg-[#6247ed]"
-              type="button"
-              onClick={clearFilters}
-            >
-              Clear filters
-            </button>
+            {events.length > 0 ? (
+              <button
+                className="mt-6 inline-flex min-h-11 items-center justify-center rounded-full bg-violet px-5 text-sm font-extrabold text-white transition-colors hover:bg-[#6247ed]"
+                type="button"
+                onClick={clearFilters}
+              >
+                Clear filters
+              </button>
+            ) : null}
           </div>
         )}
       </section>

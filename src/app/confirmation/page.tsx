@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
+import { auth } from "@/auth";
 import ConfirmationPanel from "@/components/ConfirmationPanel";
+import { isObjectId } from "@/lib/api-utils";
 
 interface ConfirmationSearchParams {
-  reference?: string | string[];
+  bookingId?: string | string[];
 }
 
 interface ConfirmationPageProps {
@@ -20,28 +22,37 @@ export const metadata: Metadata = {
   description: "Review your Jashn Tickets booking confirmation.",
 };
 
-const BOOKING_REFERENCE_PATTERN = /^JASHN-[0-9A-F]{32}$/;
-
 async function ConfirmationContent({
   searchParams,
 }: ConfirmationContentProps) {
-  const { reference } = await searchParams;
-  const validReference =
-    typeof reference === "string" &&
-    BOOKING_REFERENCE_PATTERN.test(reference)
-      ? reference
+  const [params, session] = await Promise.all([searchParams, auth()]);
+  const { bookingId } = params;
+  const validBookingId =
+    typeof bookingId === "string" && isObjectId(bookingId)
+      ? bookingId
       : null;
-
-  const referenceError =
-    reference === undefined
-      ? "No booking reference was provided. Open a confirmation link from a saved booking."
-      : "This booking reference is empty or invalid. Check the link or browse events.";
+  const account =
+    session?.user?.role === "USER"
+      ? {
+          name: session.user.name ?? "",
+          email: session.user.email ?? "",
+        }
+      : null;
+  const callbackUrl = validBookingId
+    ? `/confirmation?bookingId=${encodeURIComponent(validBookingId)}`
+    : "/confirmation";
+  const bookingIdError =
+    bookingId === undefined
+      ? "No booking identifier was provided. Open the confirmation link from your saved booking."
+      : "This booking link is invalid. Check the link or browse events.";
 
   return (
     <ConfirmationPanel
-      key={validReference ?? `invalid:${referenceError}`}
-      reference={validReference}
-      referenceError={validReference ? undefined : referenceError}
+      account={account}
+      bookingId={validBookingId}
+      bookingIdError={validBookingId ? undefined : bookingIdError}
+      key={validBookingId ?? `invalid:${bookingIdError}`}
+      loginHref={`/login?callbackUrl=${encodeURIComponent(callbackUrl)}`}
     />
   );
 }

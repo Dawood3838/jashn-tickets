@@ -1,7 +1,15 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
 import { Suspense } from "react";
+import { EventStatus } from "@/generated/prisma/enums";
+import { auth } from "@/auth";
 import BookingForm from "@/components/BookingForm";
-import { getEventById } from "@/data/events";
+import { isObjectId } from "@/lib/api-utils";
+import { prisma } from "@/lib/prisma";
+import {
+  publicEventSelect,
+  toEventViewModel,
+} from "@/lib/event-view-model";
 import { selectTicketTypes } from "@/lib/booking";
 import type { TicketSelection } from "@/types/booking";
 
@@ -35,9 +43,16 @@ function toValues(value: string | string[] | undefined): string[] {
 async function BookingFormFromParams({
   searchParams,
 }: BookingFormFromParamsProps) {
-  const params = await searchParams;
+  const [params, session] = await Promise.all([searchParams, auth()]);
   const ticketIds = toValues(params.ticketId);
   const quantities = toValues(params.quantity);
+  const account = session?.user
+    ? {
+        name: session.user.name ?? "",
+        email: session.user.email ?? "",
+        role: session.user.role,
+      }
+    : null;
   const formKey = JSON.stringify([
     params.eventId ?? null,
     ticketIds,
@@ -51,8 +66,10 @@ async function BookingFormFromParams({
   if (!hasHandoff) {
     return (
       <BookingForm
+        account={account}
         event={null}
         initialSelections={[]}
+        loginHref="/login?callbackUrl=%2Fbooking"
         key={formKey}
       />
     );
@@ -61,32 +78,64 @@ async function BookingFormFromParams({
   if (typeof params.eventId !== "string" || !params.eventId.trim()) {
     return (
       <BookingForm
+        account={account}
         event={null}
         initialError="This booking link is missing a valid event."
         initialSelections={[]}
+        loginHref="/login?callbackUrl=%2Fbooking"
         key={formKey}
       />
     );
   }
 
-  const event = getEventById(params.eventId);
-  if (!event) {
+  if (!isObjectId(params.eventId)) {
     return (
       <BookingForm
+        account={account}
         event={null}
         initialError="The event in this booking link could not be found."
         initialSelections={[]}
+        loginHref="/login?callbackUrl=%2Fbooking"
         key={formKey}
       />
     );
   }
+
+  await connection();
+  const record = await prisma.event.findFirst({
+    where: { id: params.eventId, status: EventStatus.APPROVED },
+    select: publicEventSelect,
+  });
+  if (!record) {
+    return (
+      <BookingForm
+        account={account}
+        event={null}
+        initialError="The event in this booking link could not be found."
+        initialSelections={[]}
+        loginHref="/login?callbackUrl=%2Fbooking"
+        key={formKey}
+      />
+    );
+  }
+  const event = toEventViewModel(record);
+  const bookingParams = new URLSearchParams({ eventId: event.id });
+  ticketIds.forEach((ticketId, index) => {
+    bookingParams.append("ticketId", ticketId);
+    bookingParams.append("quantity", quantities[index] ?? "");
+  });
+  const loginHref = `/login?callbackUrl=${encodeURIComponent(
+    `/booking?${bookingParams.toString()}`,
+  )}`;
 
   if (ticketIds.length === 0 || ticketIds.length !== quantities.length) {
     return (
       <BookingForm
+        account={account}
         event={event}
         initialError="This booking link does not contain a complete ticket selection. Return to the event page and choose tickets."
         initialSelections={[]}
+        loginHref={loginHref}
         key={formKey}
       />
     );
@@ -103,11 +152,13 @@ async function BookingFormFromParams({
   if (!validation.success) {
     return (
       <BookingForm
+        account={account}
         event={event}
         initialError={validation.errors
           .map((error) => error.message)
           .join(" ")}
         initialSelections={[]}
+        loginHref={loginHref}
         key={formKey}
       />
     );
@@ -115,8 +166,10 @@ async function BookingFormFromParams({
 
   return (
     <BookingForm
+      account={account}
       event={event}
       initialSelections={selections}
+      loginHref={loginHref}
       key={formKey}
     />
   );
@@ -146,8 +199,8 @@ export default function BookingPage({ searchParams }: BookingPageProps) {
             Make it official.
           </h1>
           <p className="mt-5 text-base leading-7 text-secondary sm:text-lg">
-            Review your tickets and add your details before you head to your
-            next experience.
+            Review your tickets and create a booking with your Jashn Tickets
+            account.
           </p>
         </header>
 

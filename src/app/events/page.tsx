@@ -1,9 +1,14 @@
 import type { Metadata } from "next";
-import { Suspense } from "react";
+import { connection } from "next/server";
 import CategoryCard from "@/components/CategoryCard";
 import EventDiscovery from "@/components/EventDiscovery";
 import EventsHeader from "@/components/EventsHeader";
-import { getAllEvents } from "@/data/events";
+import { EventStatus } from "@/generated/prisma/enums";
+import { prisma } from "@/lib/prisma";
+import {
+  publicEventSelect,
+  toEventViewModel,
+} from "@/lib/event-view-model";
 
 export const metadata: Metadata = {
   title: "Explore Events",
@@ -19,20 +24,14 @@ const categories = [
   { icon: "↗", name: "Sports", description: "Feel every second" },
 ] as const;
 
-function EventDiscoveryFallback() {
-  return (
-    <div
-      className="mt-10 rounded-3xl bg-lavender p-6 text-sm font-semibold text-secondary"
-      role="status"
-      aria-busy="true"
-    >
-      Loading events…
-    </div>
-  );
-}
-
-export default function EventsPage() {
-  const events = getAllEvents();
+export default async function EventsPage() {
+  await connection();
+  const records = await prisma.event.findMany({
+    where: { status: EventStatus.APPROVED },
+    orderBy: { date: "asc" },
+    select: publicEventSelect,
+  });
+  const events = records.map(toEventViewModel);
 
   return (
     <div className="bg-white">
@@ -58,9 +57,7 @@ export default function EventsPage() {
           </div>
         </section>
 
-        <Suspense fallback={<EventDiscoveryFallback />}>
-          <EventDiscovery events={events} />
-        </Suspense>
+        <EventDiscovery events={events} />
       </div>
     </div>
   );

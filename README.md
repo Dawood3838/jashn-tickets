@@ -1,161 +1,114 @@
 # Jashn Tickets
 
-**Topic:** Event Ticketing
+CS4032 Web Programming | Semester Project | Event Ticketing
 
-Jashn Tickets is a responsive event-discovery and ticket-booking frontend for the Islamabad and Rawalpindi area. It uses a mock event catalogue and in-memory booking records to demonstrate event browsing, ticket selection, booking validation, and confirmation flows.
+Jashn Tickets is a full-stack Next.js event discovery and ticket reservation application for Islamabad and Rawalpindi. It uses MongoDB through Prisma and Auth.js credentials authentication. Reservations and ticket inventory persist in MongoDB. This is an academic demonstration; no payment processing is implemented.
 
-The project is built with Next.js App Router and TypeScript. It does not use a backend, payment provider, database, or real ticket reservation system.
+## Group members
 
-## Group Members
+Group number: **to be confirmed before submission**.
 
-| Member | Roll Number |
-| --- | --- |
-| Muhammad Dawood | 24i0045 |
-| Bilal Azher | 24i2022 |
-| Ahmed Shahzad | 24i2086 |
+| Name | Roll number | Assignment 3 contribution (from the existing README) |
+|---|---|---|
+| Muhammad Dawood | 24i0045 | Shared design system, layout, navigation and event discovery UI |
+| Bilal Azher | 24i2022 | Data architecture, filtering, sorting, ticket and booking logic |
+| Ahmed Shahzad | 24i2086 | Integration of event details, booking, confirmation and application flow |
 
-## Technologies Used
+### Full-stack review and integration update
 
-- Next.js 16.4.6 with App Router
-- React 19.3.0
-- TypeScript 5
-- Tailwind CSS 4.3.3
-- React Server Components and Client Components
-- Next.js Metadata API
-- `next/image` and `next/link`
-- ESLint 9 with Next.js configuration
-- npm and `package-lock.json`
+**Ahmed Shahzad (24i2086)** — Full-stack integration update, Atlas verification, targeted code corrections, documentation and verification preparation, with ChatGPT assistance. Original Assignment 3 group contributions are retained above. Confirm the remaining semester-project contribution details before submission.
 
-No backend or external state-management library is used.
+## Stack
 
-## Main Features
+Next.js 16, React 19, TypeScript, Tailwind CSS, Prisma 6 (MongoDB connector), MongoDB Atlas and Auth.js. Node.js 22 recommended. See `package.json` for exact dependency versions.
 
-- Mock catalogue of events in Islamabad and Rawalpindi
-- Search across event titles, descriptions, tags, venues, and cities
-- Category, city, availability, featured-event, and inclusive date-range filters
-- Date and starting-price sorting
-- Combined filtering with live result counts and empty-results handling
-- Category links that use URL query parameters
-- Dynamic event-detail pages with ticket availability
-- Ticket quantity selection and validation
-- Controlled booking form with attendee information validation
-- Correct subtotal and total price calculation
-- In-memory booking creation and generated booking references
-- Booking confirmation lookup and invalid-reference handling
-- Support page FAQ using native expandable details
-- Custom loading and 404 routes
-- Responsive navigation, cards, forms, grids, and footer
-- Typed reusable components and meaningful stable list keys
+## Setup (Windows PowerShell)
 
-## Installation and Local Development
-
-Requirements:
-
-- Node.js 20 or newer
-- npm
-
-```bash
-npm install
+```powershell
+npm ci
+Copy-Item .env.example .env
+# Edit .env locally: DATABASE_URL, AUTH_SECRET and three seed passwords.
+npx prisma generate
+npx prisma db push
+npx prisma db seed
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) in a browser.
+Open http://localhost:3000. Use a separate empty test database for first-time setup and destructive testing. The existing Atlas database is already seeded: do not reseed it unnecessarily because the seed updates demo account passwords, event details and ticket capacity. A MongoDB replica set is required for booking transactions (Atlas provides one). Do not commit `.env`, `.env.local`, generated Prisma binaries, `.next` or `node_modules`.
 
-Available scripts:
+**MongoDB schema synchronization:** Prisma Migrate (`prisma migrate dev`) does not support this MongoDB connector. Use `prisma db push` instead. See `prisma/migrations/README.md` for the rubric exception. The build command regenerates Prisma Client automatically, so no Windows-specific generated binary is included.
 
-```bash
-npm run dev
+### Environment and demo logins
+
+| Role | Email | Password |
+|---|---|---|
+| USER | user@jashn-tickets.test | Value of `SEED_USER_PASSWORD` at seed time |
+| ORGANIZER | organizer@jashn-tickets.test | Value of `SEED_ORGANIZER_PASSWORD` at seed time |
+| ADMIN | admin@jashn-tickets.test | Value of `SEED_ADMIN_PASSWORD` at seed time |
+
+The seed requires distinct strong demo passwords (use 12–72 UTF-8 bytes). Supply the grader with dedicated test credentials privately. Passwords are hashed with bcrypt. `AUTH_SECRET` must be random, and `DATABASE_URL` must be a valid connection string with database name. Keep production credentials separate from demo/test credentials.
+
+## Database design
+
+![Entity relationship diagram](docs/erd.png)
+
+Five models: User, Event, TicketType, Booking and BookingItem. User → Event and User → Booking are one-to-many relationships. Booking ↔ TicketType is a many-to-many relationship implemented using BookingItem, which records quantity and the historical unit price. Bookings and ticket count updates use MongoDB transactions. Cancellation releases the reserved quantities; cancelled bookings remain as history. The server computes totals from database prices.
+
+## Pages and permissions
+
+| Page | Access | Purpose |
+|---|---|---|
+| `/`, `/events`, `/events/[id]`, `/support` | Public | Browse approved events and support |
+| `/login`, `/register` | Anonymous | Credentials sign-in and user registration |
+| `/booking`, `/confirmation` | Public shell; booking/read actions require USER session | Ticket selection and own confirmation |
+| `/dashboard`, `/dashboard/bookings`, `/dashboard/profile` | USER | Own bookings and profile |
+| `/organizer`, `/organizer/events`, `/organizer/attendees` | ORGANIZER | Own events, ticket types and attendees |
+| `/admin`, `/admin/events`, `/admin/bookings`, `/admin/users` | ADMIN | Platform oversight, event approval and booking status management |
+
+Proxy redirects anonymous users to login and preserves callback paths; protected pages, Route Handlers and Server Actions also enforce server-side checks.
+
+## API documentation
+
+All application JSON endpoints use the `/api` prefix. Success responses contain `data`; list endpoints also return `pagination`. Errors use `{ "error": "message" }` with 400, 401, 403, 404, 409 or 500 as applicable. An inaccessible individual resource may return 404 to avoid leaking its existence.
+
+| Method / path | Auth and role | Request | Success response |
+|---|---|---|---|
+| GET `/api/events` | Public | `search`, `category`, `city`, `page`, `limit` (optional query params) | 200 approved events and pagination |
+| GET `/api/events/:id` | Public for approved; owner organizer/admin otherwise | MongoDB ObjectId | 200 event |
+| POST `/api/events` | ORGANIZER, ADMIN | title, description, category, date, venue, city | 201 pending event |
+| PATCH `/api/events/:id` | Owner ORGANIZER or ADMIN | One or more event fields; status restricted to ADMIN | 200 updated event |
+| DELETE `/api/events/:id` | Owner ORGANIZER or ADMIN | No body; disallows booking history | 200 deletion result |
+| GET `/api/bookings` | Authenticated | `page`, `limit`, `status`, `eventId` (optional) | 200 scoped bookings and pagination |
+| POST `/api/bookings` | USER | `{"eventId":"<id>","items":[{"ticketTypeId":"<id>","quantity":1}]}` | 201 pending booking |
+| GET `/api/bookings/:id` | Owner USER, event owner ORGANIZER, ADMIN | MongoDB ObjectId | 200 scoped booking |
+| PATCH `/api/bookings/:id` | Owner USER (cancel only), ADMIN | `{"status":"CANCELLED"}` or allowed ADMIN status transition | 200 updated booking |
+| DELETE `/api/bookings/:id` | Owner USER, ADMIN | No body; cancels rather than removes | 200 cancelled booking |
+| GET/POST `/api/auth/*` | Auth.js-managed | Session, CSRF and credentials sign-in/out protocol | Auth.js response or redirect |
+
+Event management forms use `createEventAction`, `updateEventAction` and `deleteEventAction`; ticket type JSON is validated on the server. Registration, login and logout also use Server Actions. Event creation through the REST API creates event metadata only; use the dashboard form to add ticket types.
+
+## Verification commands
+
+```powershell
 npm run lint
-npx tsc --noEmit
+npm run db:generate
+npm run typecheck
 npm run build
-npm run start
+npm audit
+# With the app running in another terminal:
+npm run test:smoke
 ```
 
-`npm run start` requires a completed production build from `npm run build`.
+See `docs/verification.md` for verified Atlas findings, the test matrix and outstanding live checks. Do not interpret source inspection or the included test code as a passed application test. CI configuration is provided in `.github/workflows/verify.yml` and has not been executed in this review.
 
-## Available Routes
+## Deployment and submission
 
-| Route | Purpose |
-| --- | --- |
-| `/` | Homepage, featured events, categories, and navigation |
-| `/events` | Searchable event catalogue and filters |
-| `/events/[id]` | Dynamic event detail, ticket availability, and ticket selection |
-| `/booking` | Ticket review and attendee information form |
-| `/confirmation` | Lookup and display of an in-memory booking |
-| `/support` | Support information and FAQ |
-| Unmatched URL | Custom 404 page |
+- Repository: https://github.com/Dawood3838/jashn-tickets (full-stack revision prepared for publication; confirm build and deployment after pushing).
+- Existing Vercel URL: https://jashn-tickets.vercel.app/ (full-stack deployment not verified).
+- Video: add the actual Google Drive viewer link after recording the 12–15 minute demonstration.
+- Vercel: configure `DATABASE_URL` and `AUTH_SECRET` in the appropriate project environment, install with npm, and build with `npm run build`. Validate the deployment before claiming bonus marks. Do not seed production during the build.
+- Confirm the group number and rename the ZIP to the exact rubric naming convention. Exclude `.env*` except `.env.example`, `node_modules` and `.next`.
 
-Example dynamic routes:
+## AI tools
 
-- `/events/echoes-under-the-stars`
-- `/events/future-forward-pakistan`
-- `/events/capital-cricket-cup`
-
-Unknown event IDs call Next.js `notFound()` and display the custom not-found page.
-
-## Project Structure
-
-```text
-src/
-  app/
-    layout.tsx
-    page.tsx
-    not-found.tsx
-    booking/
-    confirmation/
-    events/
-      loading.tsx
-      page.tsx
-      [id]/page.tsx
-    support/
-  components/
-  data/
-  lib/
-  types/
-public/
-  images/
-  favicon.ico
-```
-
-- `src/app/` contains App Router pages and route-level loading and not-found UI.
-- `src/components/` contains typed reusable interface components.
-- `src/data/` contains the mock event catalogue and in-memory booking repository.
-- `src/lib/` contains discovery, booking, confirmation, and management utilities.
-- `src/types/` contains shared event and booking types.
-
-## Development Divisions and Contributions
-
-| Member | Division | Responsibilities |
-| --- | --- | --- |
-| Muhammad Dawood — 24i0045 | Division 1 | Established the Next.js design system and shared layout; implemented responsive navigation, homepage, event discovery UI, reusable visual components, and the Jashn Tickets visual identity. |
-| Bilal Azher — 24i2022 | Division 2 | Established mock event and booking data architecture; implemented event search, filtering and sorting, ticket selection and booking logic, and booking management and confirmation utilities. |
-| Ahmed Shahzad — 24i2086 | Division 3 | Integrated event discovery and booking pages and components, including dynamic event details, booking forms, confirmation UI, and final application flow. |
-
-The branch and commit history supports this division allocation: `division-1-frontend`, `division-2-functionality`, and `division-3-integration`.
-
-## Repository
-
-GitHub Repository: [https://github.com/Dawood3838/jashn-tickets](https://github.com/Dawood3838/jashn-tickets)
-
-## Vercel
-Vercel Deployment: [https://jashn-tickets-hdo6.vercel.app](https://jashn-tickets-hdo6.vercel.app/)
-
-## Submission Links
-
-- Vercel deployment: **[PLACEHOLDER - add the deployed Vercel URL before submission]**
-- Video demonstration: **[PLACEHOLDER - add the recorded demonstration URL before submission]**
-
-## AI Tools Disclosure
-
-AI tools were used as development support for implementation guidance, debugging, code review, documentation, and repository preparation. Final source files and project behavior were verified through repository inspection, linting, TypeScript checking, production builds, and local smoke testing. AI assistance did not replace manual project implementation or submission review.
-
-## Validation and Submission Notes
-
-Before submission, verify that:
-
-- `npm run lint` passes
-- `npx tsc --noEmit` passes
-- `npm run build` passes
-- The 404 page appears for unknown URLs and invalid event IDs
-- Booking and confirmation flows remain in-memory and do not represent real transactions
-- `node_modules/` and `.next/` are excluded from the submission archive
+ChatGPT was used for code review, targeted corrections, database verification, documentation and preparation of a smoke-test procedure. All members must understand and be able to explain their code. Add any other tools actually used by the group before submission.

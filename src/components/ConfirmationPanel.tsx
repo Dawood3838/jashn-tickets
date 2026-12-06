@@ -5,18 +5,21 @@ import { useEffect, useState } from "react";
 import BookingSummary, {
   type BookingSummaryLine,
 } from "@/components/BookingSummary";
-import { bookingRepository } from "@/data/booking-repository";
-import { getEventById } from "@/data/events";
-import { prepareBookingConfirmation } from "@/lib/booking-confirmation";
-import { getBookingByReference } from "@/lib/booking-management";
 import type {
   BookingConfirmationData,
   BookingStatus,
 } from "@/types/booking";
 
+interface BookingAccount {
+  name: string;
+  email: string;
+}
+
 export interface ConfirmationPanelProps {
-  reference: string | null;
-  referenceError?: string;
+  bookingId: string | null;
+  account: BookingAccount | null;
+  bookingIdError?: string;
+  loginHref: string;
 }
 
 type ConfirmationPanelState =
@@ -24,11 +27,116 @@ type ConfirmationPanelState =
   | { kind: "error"; message: string }
   | { kind: "ready"; confirmation: BookingConfirmationData };
 
+interface SavedBooking {
+  id: string;
+  reference: string;
+  status: "PENDING" | "CONFIRMED" | "CANCELLED";
+  total: number;
+  createdAt: string;
+  event: {
+    id: string;
+    title: string;
+    date: string;
+    venue: string;
+    city: string;
+  };
+  bookingItems: {
+    quantity: number;
+    unitPrice: number;
+    ticketType: { id: string; name: string };
+  }[];
+}
+
 const statusClasses: Record<BookingStatus, string> = {
   pending: "bg-lavender text-violet",
   confirmed: "bg-lime text-charcoal",
   cancelled: "bg-charcoal/10 text-charcoal",
 };
+
+const savedStatuses = new Set(["PENDING", "CONFIRMED", "CANCELLED"]);
+const bookingReferencePattern = /^JAS-[0-9A-F]{24}$/;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isSavedBooking(value: unknown): value is SavedBooking {
+  if (
+    !isRecord(value) ||
+    typeof value.id !== "string" ||
+    !/^[0-9a-f]{24}$/i.test(value.id) ||
+    typeof value.reference !== "string" ||
+    !bookingReferencePattern.test(value.reference) ||
+    typeof value.status !== "string" ||
+    !savedStatuses.has(value.status) ||
+    typeof value.total !== "number" ||
+    !Number.isSafeInteger(value.total) ||
+    value.total < 0 ||
+    typeof value.createdAt !== "string" ||
+    !isRecord(value.event) ||
+    typeof value.event.id !== "string" ||
+    typeof value.event.title !== "string" ||
+    typeof value.event.date !== "string" ||
+    typeof value.event.venue !== "string" ||
+    typeof value.event.city !== "string" ||
+    !Array.isArray(value.bookingItems)
+  ) {
+    return false;
+  }
+
+  return value.bookingItems.every(
+    (item) =>
+      isRecord(item) &&
+      typeof item.quantity === "number" &&
+      Number.isSafeInteger(item.quantity) &&
+      item.quantity > 0 &&
+      typeof item.unitPrice === "number" &&
+      Number.isSafeInteger(item.unitPrice) &&
+      item.unitPrice >= 0 &&
+      isRecord(item.ticketType) &&
+      typeof item.ticketType.id === "string" &&
+      typeof item.ticketType.name === "string",
+  );
+}
+
+function toConfirmationData(
+  booking: SavedBooking,
+  account: BookingAccount,
+): BookingConfirmationData {
+  const selectedTickets = booking.bookingItems.map((item) => ({
+    ticketTypeId: item.ticketType.id,
+    ticketTypeName: item.ticketType.name,
+    quantity: item.quantity,
+    unitPrice: item.unitPrice,
+    lineTotal: item.unitPrice * item.quantity,
+  }));
+  const status: Record<SavedBooking["status"], BookingStatus> = {
+    PENDING: "pending",
+    CONFIRMED: "confirmed",
+    CANCELLED: "cancelled",
+  };
+
+  return {
+    reference: booking.reference,
+    event: {
+      id: booking.event.id,
+      title: booking.event.title,
+      date: booking.event.date,
+      time: formatEventTime(booking.event.date),
+      venue: booking.event.venue,
+      city: booking.event.city,
+    },
+    customer: account,
+    priceBreakdown: {
+      selectedTickets,
+      subtotal: booking.total,
+      total: booking.total,
+      currency: "PKR",
+    },
+    status: status[booking.status],
+    createdAt: booking.createdAt,
+  };
+}
 
 function formatPrice(currency: string, amount: number): string {
   return `${currency} ${new Intl.NumberFormat("en-PK", {
@@ -37,14 +145,27 @@ function formatPrice(currency: string, amount: number): string {
 }
 
 function formatEventDate(dateValue: string): string {
-  const date = new Date(`${dateValue}T00:00:00.000Z`);
+  const date = new Date(dateValue);
   if (Number.isNaN(date.getTime())) {
     return dateValue;
   }
 
   return new Intl.DateTimeFormat("en-PK", {
     dateStyle: "long",
-    timeZone: "UTC",
+    timeZone: "Asia/Karachi",
+  }).format(date);
+}
+
+function formatEventTime(dateValue: string): string {
+  const date = new Date(dateValue);
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+
+  return new Intl.DateTimeFormat("en-PK", {
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: "Asia/Karachi",
   }).format(date);
 }
 
@@ -61,52 +182,134 @@ function formatCreatedAt(dateValue: string): string {
 }
 
 export default function ConfirmationPanel({
-  reference,
-  referenceError,
+  bookingId,
+  account,
+  bookingIdError,
+  loginHref,
 }: ConfirmationPanelProps) {
   const [state, setState] = useState<ConfirmationPanelState>(() =>
-    reference
+    bookingId && account
       ? { kind: "loading" }
       : {
           kind: "error",
-          message: referenceError ?? "A booking reference is required.",
+          message:
+            bookingIdError ??
+            (bookingId
+              ? "Sign in to the USER account that created this booking."
+              : "A valid booking identifier is required."),
         },
   );
+  const [isCancelling, setIsCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState("");
 
   useEffect(() => {
-    if (reference === null) {
+    if (bookingId === null || account === null) {
       return;
     }
 
-    const bookingReference = reference;
+    const bookingAccount = account;
     let active = true;
 
     async function loadBooking() {
-      const result = await getBookingByReference(
-        bookingRepository,
-        bookingReference,
-      );
-      if (!active) {
-        return;
-      }
+      try {
+        const response = await fetch(`/api/bookings/${bookingId}`, {
+          cache: "no-store",
+        });
+        if (!active) {
+          return;
+        }
+        if (!response.ok) {
+          setState({
+            kind: "error",
+            message:
+              response.status === 401
+                ? "Sign in to the USER account that created this booking."
+                : "This booking could not be found or you do not have permission to view it.",
+          });
+          return;
+        }
 
-      if (!result.success) {
-        setState({ kind: "error", message: result.error.message });
-        return;
+        const payload: unknown = await response.json();
+        if (!active) {
+          return;
+        }
+        if (!isRecord(payload) || !isSavedBooking(payload.data)) {
+          setState({
+            kind: "error",
+            message: "The booking service returned invalid booking details.",
+          });
+          return;
+        }
+        setState({
+          kind: "ready",
+          confirmation: toConfirmationData(payload.data, bookingAccount),
+        });
+      } catch {
+        if (active) {
+          setState({
+            kind: "error",
+            message: "We couldn't load this booking. Please try again.",
+          });
+        }
       }
-
-      const event = getEventById(result.data.eventId);
-      setState({
-        kind: "ready",
-        confirmation: prepareBookingConfirmation(result.data, event),
-      });
     }
 
     void loadBooking();
     return () => {
       active = false;
     };
-  }, [reference]);
+  }, [account, bookingId]);
+
+  async function cancelBooking(): Promise<void> {
+    if (
+      state.kind !== "ready" ||
+      state.confirmation.status === "cancelled" ||
+      !bookingId ||
+      !account ||
+      isCancelling
+    ) {
+      return;
+    }
+
+    setCancelError("");
+    setIsCancelling(true);
+    try {
+      const response = await fetch(`/api/bookings/${bookingId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "CANCELLED" }),
+      });
+      const payload: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        setCancelError(
+          isRecord(payload) && typeof payload.error === "string"
+            ? payload.error
+            : "This booking could not be cancelled. Please try again.",
+        );
+        return;
+      }
+
+      if (
+        !isRecord(payload) ||
+        !isSavedBooking(payload.data) ||
+        payload.data.status !== "CANCELLED"
+      ) {
+        setCancelError(
+          "The cancellation could not be verified. Refresh the booking before retrying.",
+        );
+        return;
+      }
+
+      setState({
+        kind: "ready",
+        confirmation: toConfirmationData(payload.data, account),
+      });
+    } catch {
+      setCancelError("We couldn't reach the booking service. Please try again.");
+    } finally {
+      setIsCancelling(false);
+    }
+  }
 
   if (state.kind === "loading") {
     return (
@@ -137,6 +340,15 @@ export default function ConfirmationPanel({
           Booking details are unavailable
         </h2>
         <p className="mt-3 text-sm leading-6 text-secondary">{state.message}</p>
+        {bookingId &&
+        (!account || state.message.startsWith("Sign in to the USER account")) ? (
+          <Link
+            className="mt-5 inline-flex min-h-11 items-center rounded-full border border-violet/20 px-5 text-sm font-bold text-violet transition-colors hover:bg-lavender"
+            href={loginHref}
+          >
+            Sign in to your account
+          </Link>
+        ) : null}
         <Link
           className="mt-6 inline-flex min-h-11 items-center rounded-full bg-violet px-5 text-sm font-bold text-white transition-colors hover:bg-[#6247ed] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet"
           href="/events"
@@ -177,8 +389,8 @@ export default function ConfirmationPanel({
             Booking details
           </h2>
           <p className="mt-2 text-sm leading-6 text-secondary">
-            This page shows the current booking record. It does not confirm
-            payment or reserve tickets.
+            This page shows the saved booking and its current status. Payment
+            is not taken here.
           </p>
         </div>
         <div className="rounded-2xl bg-lavender px-4 py-3 sm:max-w-72 sm:text-right">
@@ -240,8 +452,10 @@ export default function ConfirmationPanel({
                   Date and time
                 </dt>
                 <dd className="mt-1 font-semibold text-charcoal">
-                  {formatEventDate(confirmation.event.date)} ·{" "}
-                  {confirmation.event.time}
+                  {formatEventDate(confirmation.event.date)}
+                  {confirmation.event.time
+                    ? ` · ${confirmation.event.time}`
+                    : ""}
                 </dd>
               </div>
               <div>
@@ -367,8 +581,30 @@ export default function ConfirmationPanel({
       </div>
 
       <p className="mt-6 rounded-2xl border border-violet/10 bg-lavender p-4 text-sm leading-6 text-charcoal">
-        No payment has been taken and ticket inventory has not been reserved.
+        No payment has been taken. The selected ticket inventory is reserved
+        while this booking is active; cancelling it releases those tickets.
       </p>
+      {confirmation.status !== "cancelled" ? (
+        <div className="mt-5">
+          {cancelError ? (
+            <p className="mb-3 rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-800" role="alert">
+              {cancelError}
+            </p>
+          ) : null}
+          <button
+            className="inline-flex min-h-11 items-center justify-center rounded-full border border-red-300 px-5 text-sm font-bold text-red-800 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+            disabled={isCancelling}
+            onClick={() => void cancelBooking()}
+            type="button"
+          >
+            {isCancelling ? "Cancelling…" : "Cancel booking"}
+          </button>
+        </div>
+      ) : (
+        <p className="mt-5 rounded-xl bg-lavender p-3 text-sm font-semibold text-charcoal" role="status">
+          This booking is cancelled and its reserved tickets have been released.
+        </p>
+      )}
     </section>
   );
 }

@@ -1,11 +1,19 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
 import Image from "next/image";
 import Link from "next/link";
+import { cache } from "react";
 import { notFound } from "next/navigation";
 import EventInformation from "@/components/EventInformation";
 import EventTicketSelector from "@/components/EventTicketSelector";
 import { toEventCardProps } from "@/components/EventCard";
-import { getAllEvents, getEventById } from "@/data/events";
+import { EventStatus } from "@/generated/prisma/enums";
+import { isObjectId } from "@/lib/api-utils";
+import { prisma } from "@/lib/prisma";
+import {
+  publicEventSelect,
+  toEventViewModel,
+} from "@/lib/event-view-model";
 
 export const instant = false;
 
@@ -17,13 +25,25 @@ interface EventMetadataProps {
   params: Promise<{ id: string }>;
 }
 
+const getApprovedEvent = cache(async (id: string) => {
+  if (!isObjectId(id)) {
+    return null;
+  }
+
+  await connection();
+  return prisma.event.findFirst({
+    where: { id, status: EventStatus.APPROVED },
+    select: publicEventSelect,
+  });
+});
+
 export async function generateMetadata({
   params,
 }: EventMetadataProps): Promise<Metadata> {
   const { id } = await params;
-  const event = getEventById(id);
+  const record = await getApprovedEvent(id);
 
-  if (!event) {
+  if (!record) {
     return {
       title: "Event Not Found",
       description: "The requested Jashn Tickets event could not be found.",
@@ -31,13 +51,9 @@ export async function generateMetadata({
   }
 
   return {
-    title: event.title,
-    description: `${event.description} At ${event.venue} in ${event.city}.`,
+    title: record.title,
+    description: `${record.description} At ${record.venue} in ${record.city}.`,
   };
-}
-
-export function generateStaticParams() {
-  return getAllEvents().map(({ id }) => ({ id }));
 }
 
 function formatEventDate(date: string): string {
@@ -51,18 +67,21 @@ export default async function EventDetailsPage({
   params,
 }: EventDetailsPageProps) {
   const { id } = await params;
-  const event = getEventById(id);
+  const record = await getApprovedEvent(id);
 
-  if (!event) {
+  if (!record) {
     notFound();
   }
 
+  const event = toEventViewModel(record);
   const cardProps = toEventCardProps(event);
   const artwork = cardProps.artwork;
   const startingPrice = cardProps.price;
+  const hasTicketTypes = event.ticketTypes.length > 0;
   const soldOut =
-    event.availability.status === "sold-out" ||
-    event.availability.remaining <= 0;
+    hasTicketTypes &&
+    (event.availability.status === "sold-out" ||
+      event.availability.remaining <= 0);
 
   return (
     <div className="bg-white">
@@ -130,9 +149,11 @@ export default async function EventDetailsPage({
                 Ticket availability
               </p>
               <p className="mt-3 text-sm leading-6 text-secondary">
-                {soldOut
-                  ? "Tickets for this event are sold out."
-                  : `${event.availability.remaining} tickets are currently listed as available. Availability is not reserved by selecting tickets.`}
+                {!hasTicketTypes
+                  ? "Ticket types have not been listed for this event."
+                  : soldOut
+                    ? "Tickets for this event are sold out."
+                    : `${event.availability.remaining} tickets are currently listed as available. Availability is not reserved by selecting tickets.`}
               </p>
             </div>
           </div>

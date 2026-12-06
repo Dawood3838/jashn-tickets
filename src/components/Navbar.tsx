@@ -1,4 +1,9 @@
 import Link from "next/link";
+import { Suspense } from "react";
+import { logout } from "@/app/actions/logout";
+import { auth } from "@/auth";
+import Button from "@/components/Button";
+import { UserRole } from "@/generated/prisma/enums";
 
 const navigationLinks = [
   { href: "/", label: "Home" },
@@ -6,6 +11,53 @@ const navigationLinks = [
   { href: "/booking", label: "Booking" },
   { href: "/support", label: "Support" },
 ] as const;
+
+async function AuthNavigationControl() {
+  const session = await auth();
+  const isAuthenticated = Boolean(session?.user?.id);
+
+  if (isAuthenticated) {
+    const dashboardHref =
+      session?.user?.role === UserRole.ADMIN
+        ? "/admin"
+        : session?.user?.role === UserRole.ORGANIZER
+          ? "/organizer"
+          : "/dashboard";
+
+    return (
+      <div className="flex items-center gap-2">
+        <Link
+          className="rounded-full px-3 py-2.5 text-xs font-bold text-violet transition-colors hover:bg-lavender"
+          href={dashboardHref}
+        >
+          Dashboard
+        </Link>
+        <form action={logout}>
+          <Button
+            className="px-4 py-2.5 text-xs"
+            type="submit"
+            variant="outline"
+          >
+            Log out
+          </Button>
+        </form>
+      </div>
+    );
+  }
+
+  return (
+    <Link
+      className="rounded-full px-3 py-2.5 text-xs font-bold text-violet transition-colors hover:bg-lavender"
+      href="/login"
+    >
+      Log in
+    </Link>
+  );
+}
+
+function AuthNavigationFallback() {
+  return <span aria-hidden="true" className="inline-block h-11 w-20" />;
+}
 
 export default function Navbar() {
   return (
@@ -42,12 +94,20 @@ export default function Navbar() {
           ))}
         </nav>
 
-        <Link
-          className="inline-flex items-center gap-2 rounded-full bg-violet px-4 py-2.5 text-xs font-bold text-white shadow-[0_8px_18px_rgba(115,87,255,0.22)] transition-transform hover:-translate-y-0.5 hover:bg-[#6247ed]"
-          href="/events"
-        >
-          Explore events <span className="text-base text-lime" aria-hidden="true">↗</span>
-        </Link>
+        <div className="flex items-center gap-2 sm:gap-3">
+          <Suspense fallback={<AuthNavigationFallback />}>
+            <AuthNavigationControl />
+          </Suspense>
+          <Link
+            className="inline-flex items-center gap-2 rounded-full bg-violet px-4 py-2.5 text-xs font-bold text-white shadow-[0_8px_18px_rgba(115,87,255,0.22)] transition-transform hover:-translate-y-0.5 hover:bg-[#6247ed]"
+            href="/events"
+          >
+            Explore events{" "}
+            <span className="text-base text-lime" aria-hidden="true">
+              ↗
+            </span>
+          </Link>
+        </div>
       </div>
     </header>
   );
