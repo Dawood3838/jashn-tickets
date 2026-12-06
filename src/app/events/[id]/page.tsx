@@ -15,7 +15,7 @@ import {
   toEventViewModel,
 } from "@/lib/event-view-model";
 
-export const instant = false;
+
 
 interface EventDetailsPageProps {
   params: Promise<{ id: string }>;
